@@ -111,3 +111,54 @@ def test_runs_whose_dataset_appears_midjob_get_queued(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['pack_runs.py', str(rf), '--capacity', '1', '--gpus', '0', '--cores', '4'])
     pr.main()
     assert launched == ['4', '3']
+
+
+def test_diverged_run_is_terminal(run, monkeypatch):
+    monkeypatch.setattr(pr.Run, 'has_data', lambda self: True)
+    d = run.out_dir()
+    os.makedirs(d)
+    open(os.path.join(d, 'checkpoint_latest.pth'), 'w').close()
+    assert run.state() == 'partial'
+    open(os.path.join(d, 'diverged.json'), 'w').write('{}')
+    assert run.state() == 'diverged' and run.state() in pr.TERMINAL
+
+
+def _guarded(losses, patience=3):
+    """A DivergenceGuardMixin on a stand-in trainer that records whether
+    nnU-Net's own on_epoch_end (checkpointing) ran."""
+    from pvm3d.nnunet_glue import DivergenceGuardMixin
+
+    class Base:
+        def on_epoch_end(self):
+            self.base_called = True
+
+    class Logger:
+        def get_value(self, key, step):
+            assert key == 'train_losses' and step is None
+            return losses
+
+    class T(DivergenceGuardMixin, Base):
+        nan_patience = patience
+        local_rank, fold, base_called = 0, 0, False
+        logger = Logger()
+        current_epoch = len(losses) - 1
+
+        def print_to_log_file(self, *a):
+            pass
+    return T()
+
+
+def test_divergence_guard(tmp_path):
+    import json
+    nan = float('nan')
+    t = _guarded([1.0, 0.8, nan, 0.7, nan, nan])         # 2 non-finite in a row: tolerated
+    t.output_folder = str(tmp_path)
+    t.on_epoch_end()
+    assert t.base_called and not os.listdir(tmp_path)
+    t = _guarded([1.0, 0.8, 0.6, nan, float('inf'), nan])  # 3 in a row: stop before checkpointing
+    t.output_folder = str(tmp_path)
+    with pytest.raises(RuntimeError, match='diverged'):
+        t.on_epoch_end()
+    assert not t.base_called
+    info = json.load(open(tmp_path / 'diverged.json'))
+    assert info['first_nonfinite_epoch'] == 3 and info['last_finite_train_loss'] == 0.6 and info['epoch'] == 5

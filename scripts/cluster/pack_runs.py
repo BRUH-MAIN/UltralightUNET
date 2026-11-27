@@ -88,12 +88,17 @@ class Run:
         if not self.has_data():
             return 'nodata'
         d = self.out_dir()
+        if os.path.isfile(os.path.join(d, 'diverged.json')):
+            return 'diverged'  # written by DivergenceGuardMixin: never resumed automatically
         if os.path.isfile(os.path.join(d, 'checkpoint_final.pth')) and \
                 os.path.isfile(os.path.join(d, 'validation', 'summary.json')):
             return 'done'
         if any(os.path.isfile(os.path.join(d, f)) for f in ('checkpoint_latest.pth', 'checkpoint_final.pth')):
             return 'partial'
         return 'new'
+
+
+TERMINAL = ('done', 'diverged')  # states a job never (re)launches
 
 
 # ---------------------------------------------------------------- run locks
@@ -233,14 +238,16 @@ def status(runs):
         if st == 'nodata':
             print(f'{r.key:<78} {st:<8}')
             continue
-        if st != 'done' and lock_owner(r):
+        if st not in TERMINAL and lock_owner(r):
             st = 'running'
         ep, spe, dice = progress(r)
-        eta = (1000 - (ep or 0)) * spe / 3600 if spe and st != 'done' else None
+        eta = (1000 - (ep or 0)) * spe / 3600 if spe and st not in TERMINAL else None
         print(f'{r.key:<78} {st:<8} {ep if ep is not None else "":>6} {f"{spe:.0f}" if spe else "":>6} '
               f'{f"{eta:.1f}" if eta else "":>6} {f"{dice:.4f}" if dice is not None else "":>7}')
-    n_done = sum(r.state() == 'done' for r in runs)  # noqa: re-read, runs may have finished meanwhile
-    print(f'{n_done}/{len(runs)} done')
+    states = [r.state() for r in runs]  # re-read, runs may have finished meanwhile
+    n_div = states.count('diverged')
+    print(f'{states.count("done")}/{len(runs)} done' + (f', {n_div} DIVERGED (see diverged.json; move the fold '
+                                                         'folder aside to retrain)' if n_div else ''))
 
 
 def main():
@@ -286,7 +293,7 @@ def main():
     os.makedirs(logdir, exist_ok=True)
 
     states = {r.key: r.state() for r in runs}
-    queue = [r for r in runs if states[r.key] not in ('done', 'nodata')]
+    queue = [r for r in runs if states[r.key] not in TERMINAL + ('nodata',)]
     n_nodata = sum(st == 'nodata' for st in states.values())
     print(f'{len(runs)} runs, {sum(st == "done" for st in states.values())} already done, {len(queue)} to go, '
           f'{n_nodata} waiting for their dataset/plans; capacity {args.capacity} x {len(gpus)} GPU(s), '
@@ -325,14 +332,14 @@ def main():
             st = r.state()
             print(f'[{hours:.2f} h] finished {r.key}: rc={rc}, state={st}, '
                   f'{(time.time() - r.started) / 3600:.2f} h')
-            if st != 'done' and r.attempts < args.max_attempts:
+            if st not in TERMINAL and r.attempts < args.max_attempts:
                 queue.insert(0, r)  # retry (resumes with --c if a checkpoint exists)
         for r in running:
             heartbeat(r)
-        queue = [r for r in queue if r.state() != 'done']  # possibly finished by another job
+        queue = [r for r in queue if r.state() not in TERMINAL]  # possibly finished by another job
         # datasets converted/planned while this job runs: pick their runs up now
         waiting = [r for r in runs if r not in queue and r not in running and r.attempts == 0
-                   and r.key not in started_keys and r.state() not in ('done', 'nodata')]
+                   and r.key not in started_keys and r.state() not in TERMINAL + ('nodata',)]
         for r in waiting:
             print(f'[{hours:.2f} h] dataset ready: queued {r.key}')
         queue += waiting
@@ -347,7 +354,7 @@ def main():
                     if not try_lock(r):
                         continue  # another job is training it; revisit next poll
                     st = r.state()
-                    if st == 'done':
+                    if st in TERMINAL:
                         release(r)
                         queue.remove(r)
                         continue

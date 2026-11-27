@@ -23,13 +23,14 @@ if _REPO not in sys.path:
 
 from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer  # noqa: E402
 
-from pvm3d.nnunet_glue import (CTOnlyMixin, DataFractionMixin, FrequentCheckpointMixin, SmokeMixin,  # noqa: E402
+from pvm3d.nnunet_glue import (CTOnlyMixin, DataFractionMixin, DivergenceGuardMixin, FrequentCheckpointMixin,  # noqa: E402
+                               SmokeMixin,
                                build_pvm_from_plans, build_tiny_unet_matched, count_inference_params)
 from pvm3d.nnunet_trainers.trainers_pvm3d import (nnUNetTrainerPVM3DFinal_B,  # noqa: E402
                                                  nnUNetTrainerPVM3DFinal_S, nnUNetTrainerPVM3DFinal_T)
 
 
-class _TinyUNetMatched(FrequentCheckpointMixin, nnUNetTrainer):
+class _TinyUNetMatched(DivergenceGuardMixin, FrequentCheckpointMixin, nnUNetTrainer):
     MATCH = None  # a nnUNetTrainerPVM3D subclass
 
     @classmethod

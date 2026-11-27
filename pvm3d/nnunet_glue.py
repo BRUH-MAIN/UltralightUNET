@@ -138,6 +138,44 @@ class FrequentCheckpointMixin:
         self.save_every = 10
 
 
+DIVERGED_FILE = 'diverged.json'
+
+
+class DivergenceGuardMixin:
+    """Stop a run whose training loss has been non-finite for ``nan_patience``
+    consecutive epochs, instead of training NaN weights to epoch 1000.
+
+    A single non-finite epoch mean can happen while the weights are still fine
+    (one bad batch; AMP's GradScaler skips that step), so one is tolerated. The
+    check runs *before* nnU-Net's on_epoch_end, i.e. before checkpoint_latest
+    is written, so a NaN state is never saved over the last good checkpoint.
+    It writes ``diverged.json`` to the fold folder and raises; pack_runs.py
+    treats that file as terminal (state 'diverged'), so the run is not resumed.
+    Training math is unchanged for any run that does not diverge."""
+    nan_patience = 3
+
+    def on_epoch_end(self):
+        losses = list(self.logger.get_value('train_losses', step=None))
+        tail = losses[-self.nan_patience:]
+        if len(tail) == self.nan_patience and not any(np.isfinite(x) for x in tail):
+            first = len(losses)
+            while first > 0 and not np.isfinite(losses[first - 1]):
+                first -= 1
+            finite = [x for x in losses[:first] if np.isfinite(x)]
+            info = dict(epoch=self.current_epoch, first_nonfinite_epoch=first,
+                        last_finite_train_loss=float(finite[-1]) if finite else None,
+                        trainer=type(self).__name__, fold=self.fold)
+            if self.local_rank == 0:
+                import json
+                import os
+                with open(os.path.join(self.output_folder, DIVERGED_FILE), 'w') as f:
+                    json.dump(info, f, indent=1)
+            self.print_to_log_file(f'DIVERGED: train loss non-finite since epoch {first}; stopping ({info})')
+            raise RuntimeError(f'training diverged (non-finite train loss since epoch {first}); '
+                               f'wrote {DIVERGED_FILE}, not resuming')
+        super().on_epoch_end()
+
+
 class PVMDeepSupervisionMixin:
     def set_deep_supervision_enabled(self, enabled: bool):
         unwrap(self.network).deep_supervision = enabled

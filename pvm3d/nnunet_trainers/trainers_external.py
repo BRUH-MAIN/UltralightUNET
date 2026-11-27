@@ -38,7 +38,7 @@ import nnunetv2.training.nnUNetTrainer.nnUNetTrainer as _nnunet_trainer_module  
 from nnunetv2.training.lr_scheduler.polylr import PolyLRScheduler  # noqa: E402
 from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer  # noqa: E402
 
-from pvm3d.nnunet_glue import (FrequentCheckpointMixin, NoCompileMixin, NoDeepSupervisionMixin,  # noqa: E402
+from pvm3d.nnunet_glue import (DivergenceGuardMixin, FrequentCheckpointMixin, NoCompileMixin, NoDeepSupervisionMixin,  # noqa: E402
                                SmokeMixin)
 
 
@@ -119,7 +119,8 @@ class FP32TrainingMixin:
             return super().validation_step(batch)
 
 
-class _ExternalBase(FrequentCheckpointMixin, NoCompileMixin, NoDeepSupervisionMixin, nnUNetTrainer):
+class _ExternalBase(DivergenceGuardMixin, FrequentCheckpointMixin, NoCompileMixin, NoDeepSupervisionMixin,
+                    nnUNetTrainer):
     pass
 
 

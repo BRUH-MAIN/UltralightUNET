@@ -23,12 +23,13 @@ if _REPO not in sys.path:
 import torch  # noqa: E402
 from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer  # noqa: E402
 
-from pvm3d.nnunet_glue import (AdamWCosine50Mixin, CTOnlyMixin, DataFractionMixin,  # noqa: E402
+from pvm3d.nnunet_glue import (AdamWCosine50Mixin, CTOnlyMixin, DataFractionMixin, DivergenceGuardMixin,  # noqa: E402
                                FrequentCheckpointMixin, NoCompileMixin, NoDeepSupervisionMixin, PVMDeepSupervisionMixin,
                                SmokeMixin, build_pvm_from_plans)
 
 
-class nnUNetTrainerPVM3D(FrequentCheckpointMixin, NoCompileMixin, PVMDeepSupervisionMixin, nnUNetTrainer):
+class nnUNetTrainerPVM3D(DivergenceGuardMixin, FrequentCheckpointMixin, NoCompileMixin, PVMDeepSupervisionMixin,
+                         nnUNetTrainer):
     """Base class: PVM-3D-S design with raster scan (the direct port of the 2D
     PVM layer). Subclasses only override entries of ``PVM`` (and, for the
     ablation family, ``NUM_EPOCHS``)."""
