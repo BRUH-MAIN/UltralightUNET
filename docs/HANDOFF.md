@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 23:40 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-29 00:25 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -90,8 +90,12 @@ laptop):
 | S_ref | .6889 | .9466 | .4311 | .4477 |
 | S_dd | .6876 | .9430 | .4323 | .4323 |
 
-- S_noInnerSkip **diverged to NaN twice**: at epoch 7, and at epoch 5 on the retry. It is recorded as diverged; don't
-  retry. The first attempt's folder is kept as `fold_0.diverged_ep7`.
+- S_noInnerSkip **diverged on every CT dataset and on none of the 5 Hippocampus folds.**
+  - Liver: twice, at epochs 7 and 5.
+  - AMOS fold 0: first non-finite epoch 71, stopped by the guard at epoch 73; its pseudo-Dice had already
+    degraded in epochs 65–70.
+  - Not retried on AMOS. Paper finding: the inner skip is required for stable training.
+- On the cluster, the first Liver attempt's folder is kept as `fold_0.diverged_ep7`.
 - liver_38 has no tumour. ref predicts 310 tumour voxels there and TinyUNet 62; both score Dice 0, counted. The
   others predict nothing and get NaN, excluded. This is why paired tests now use the BraTS convention (see Code).
 
@@ -168,11 +172,10 @@ is released or goes stale after 15 min.
 | 15763 | Second S1_mamba job | 48 h, capacity 4 | 7 runs to go: AMOS noInnerSkip, dd and TinyUNet, plus the ones resuming from 15757. |
 | 15764 | S1b ConvPVM | 48 h, capacity 4 | 21 runs. Runs only if the smoke test succeeds (`--dependency=afterok:15762 --kill-on-invalid-dep=yes`). |
 
-- **S1_mamba overall (23:35):** 43/49 runs done, 1 diverged (Liver noInnerSkip).
-  - AMOS ref and noMamba are done.
-  - convMixer is at epoch 503 (≈9 h left) and nativeInit at 522 (≈8.5 h).
-  - noInnerSkip is at epoch 36 with no NaN so far.
-  - dd launched at 23:35. TinyUNet hasn't started; it is the key control and will start in 15763.
+- **S1_mamba overall (00:17, 11-29):** 43/49 runs done, 2 diverged (Liver and AMOS noInnerSkip).
+  - AMOS convMixer is at epoch 542 (≈8.3 h left), nativeInit at 562 (≈7.6 h), dd at 38 (≈17 h).
+  - TinyUNet launched at 00:17.
+  - 15757's time limit cuts all of these; they resume in 15763.
 - **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
   - Hippocampus: 260 cases.
   - Liver: 131 cases.
