@@ -91,22 +91,32 @@ def conv_btcv(src):
 
 def amos_modality_map(ds_dir, n_proc=8):
     """{case: 'CT'|'MRI'} from image intensities (CT is in Hounsfield units, far
-    below 0; MR is not). Written to <ds>/modality.json, read by amos_is_mri()."""
-    from multiprocessing import Pool
+    below 0; MR is not). Written to <ds>/modality.json, read by amos_is_mri().
+
+    ProcessPoolExecutor, not multiprocessing.Pool: if a worker dies (e.g. a
+    native-library crash) the executor raises BrokenProcessPool, where
+    Pool.map waits forever -- which hung verify for 12 h on the cluster."""
+    from concurrent.futures import ProcessPoolExecutor
     out = os.path.join(ds_dir, 'modality.json')
     if os.path.isfile(out):
         return json.load(open(out))
     imgs = sorted(glob.glob(os.path.join(ds_dir, 'imagesTr', '*_0000.nii.gz')))
-    with Pool(n_proc) as pool:
-        mins = pool.map(_image_min, imgs)
+    with ProcessPoolExecutor(n_proc) as ex:
+        mins = list(ex.map(_image_min, imgs, chunksize=4))
     m = {os.path.basename(f)[:-len('_0000.nii.gz')]: ('CT' if v < -200 else 'MRI') for f, v in zip(imgs, mins)}
-    json.dump(m, open(out, 'w'), indent=0, sort_keys=True)
+    tmp = out + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(m, f, indent=0, sort_keys=True)
+    os.replace(tmp, out)  # never leave a half-written map that a later run would trust
     return m
 
 
 def _image_min(path):
     import SimpleITK as sitk
-    return float(sitk.GetArrayViewFromImage(sitk.ReadImage(path)).min())
+    # keep the image referenced while its array view is used: a view of a temporary
+    # (GetArrayViewFromImage(ReadImage(p))) reads freed memory -> segfault (exit 139 on amos_0001)
+    img = sitk.ReadImage(path)
+    return float(sitk.GetArrayViewFromImage(img).min())
 
 
 def verify(n_proc=8):

@@ -162,3 +162,44 @@ def test_divergence_guard(tmp_path):
     assert not t.base_called
     info = json.load(open(tmp_path / 'diverged.json'))
     assert info['first_nonfinite_epoch'] == 3 and info['last_finite_train_loss'] == 0.6 and info['epoch'] == 5
+
+
+def _amos_fixture(tmp_path):
+    import numpy as np
+    import SimpleITK as sitk
+    ds = tmp_path / 'Dataset219_AMOS2022_postChallenge_task2'
+    (ds / 'imagesTr').mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for case, lo in (('amos_0001', -1024), ('amos_0500', -1024), ('amos_0507', 0), ('amos_0540', 0)):
+        a = rng.integers(lo, lo + 1500, size=(6, 7, 8)).astype(np.int16)
+        sitk.WriteImage(sitk.GetImageFromArray(a), str(ds / 'imagesTr' / f'{case}_0000.nii.gz'))
+    return ds
+
+
+def test_amos_modality_map_from_images(tmp_path):
+    """The image-derived CT/MRI map (verify) on real NIfTI files, through the worker pool."""
+    import json
+    import convert_datasets as cd
+    ds = _amos_fixture(tmp_path)
+    m = cd.amos_modality_map(str(ds), n_proc=2)
+    assert m == {'amos_0001': 'CT', 'amos_0500': 'CT', 'amos_0507': 'MRI', 'amos_0540': 'MRI'}
+    assert json.load(open(ds / 'modality.json')) == m and not (ds / 'modality.json.tmp').exists()
+
+
+def _die(path):
+    os._exit(139)  # what a segfaulting worker looks like to the parent
+
+
+def test_amos_modality_map_raises_if_a_worker_dies(tmp_path, monkeypatch):
+    """A crashed worker must fail verify, not hang it (multiprocessing.Pool.map
+    waited 12 h on the cluster)."""
+    import multiprocessing
+    from concurrent.futures.process import BrokenProcessPool
+    import convert_datasets as cd
+    if multiprocessing.get_start_method() != 'fork':
+        pytest.skip('monkeypatched worker needs fork')
+    ds = _amos_fixture(tmp_path)
+    monkeypatch.setattr(cd, '_image_min', _die)
+    with pytest.raises(BrokenProcessPool):
+        cd.amos_modality_map(str(ds), n_proc=2)
+    assert not (ds / 'modality.json').exists()
