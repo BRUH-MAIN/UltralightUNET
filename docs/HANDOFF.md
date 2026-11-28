@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-29 01:15 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-29 01:20 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -164,11 +164,11 @@ stop and resume from `checkpoint_latest` in 15763:
 
 **Jobs:**
 
-| Job | What | State (01:07) |
+| Job | What | State (01:10) |
 |---|---|---|
-| 15762 | ConvPVM smoke test | Started 01:06 on node02 |
-| 15763 | Second S1_mamba job | Pending |
-| 15764 | S1b ConvPVM | Held until 15762 succeeds |
+| 15762 | ConvPVM smoke test | **PASSED** in 1.5 min: losses finite, validated 52 cases, features [3,8,8,16]; output in `pvm3d_data/results_smoke/job15762`. Only the Mamba variant was smoke-tested. |
+| 15763 | Second S1_mamba job | Running on node02 since 01:08 |
+| 15764 | S1b ConvPVM | Released by the dependency; waiting for a GPU (an A100 should free by about 08:15) |
 
 - **S1_mamba overall:** 43/49 runs done, 2 diverged (Liver and AMOS noInnerSkip).
 - **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
@@ -197,7 +197,7 @@ stop and resume from `checkpoint_latest` in 15763:
 
 ## Next steps, in order
 
-1. **ConvPVM hybrid: built; submitted as 15762 (smoke) and 15764 (S1b), both pending.** Code is in `pvm3d/hybrid.py` and
+1. **ConvPVM hybrid: built; smoke test 15762 passed; S1b job 15764 waiting for a GPU.** Code is in `pvm3d/hybrid.py` and
    `pvm3d/nnunet_trainers/trainers_convpvm.py`. The run file is `scripts/cluster/runs/S1b_convpvm.txt`: 21 runs,
    Hippocampus 5 folds plus Liver and AMOS fold 0.
    - **Design:**
