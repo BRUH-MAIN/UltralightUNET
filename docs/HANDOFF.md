@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 15:30 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-28 17:10 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -124,25 +124,41 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
      cover the init finding, knockout vs retraining, the inner-skip stability finding, and parameter-matched CNN
      controls across datasets.
 
-## Cluster state (as of 2026-11-28 14:05 IST)
+## Cluster state (as of 2026-11-28 17:02 IST)
 
-- **Plan the cluster session proposed to Rohan (2026-11-28 15:05):** only node02's A100 is free, so the order is:
-  1. pull and verify;
-  2. ConvPVM smoke run;
-  3. the second S1_mamba job;
-  4. the S1b ConvPVM job, which will queue.
-- **Job 15757** (node02, 1 GPU, capacity 4, ends 2026-11-29 01:11) runs S1_mamba. AMOS ref and noMamba are at
-  about epoch 650–670 (65 s/epoch, about 6 h left). AMOS convMixer and nativeInit have just started.
-- Still unclaimed: AMOS noInnerSkip, dd, TinyUNet. A second 48 h train job on the same run file has been proposed
-  and is **waiting for Rohan's OK in the cluster session**. Lock files make two jobs on one run file safe.
-- S1_mamba overall: 41/49 runs done, 1 diverged.
-- **AMOS (Dataset219):** downloaded with MD5 OK, converted, preprocessed (plans + div32; patch [64,160,192]).
-  `modality.json` has NOT been written yet. The verify step segfaulted (fixed in b8f2455). Next: pull, then
-  `python scripts/cluster/convert_datasets.py verify`, which must show 300 CT / 60 MRI. Also waiting for Rohan's OK.
+The cluster has pulled commit `9ddda07`. Rohan approved all four proposed steps.
+
+**Running:** job 15757 (node02, 1 GPU, capacity 4, ends 2026-11-29 01:11), on S1_mamba.
+
+| AMOS run | Epoch | Time left |
+|---|---|---|
+| ref | 813 | ≈3.3 h |
+| noMamba | 839 | ≈2.8 h |
+| convMixer | 157 | ≈15.6 h |
+| nativeInit | 162 | ≈14.9 h |
+
+convMixer and nativeInit will be cut at 15757's time limit. They resume from `checkpoint_latest` in 15763: the lock
+is released or goes stale after 15 min.
+
+**Pending, waiting for a GPU** (another user holds node02's second A100):
+
+| Job | What | Limit | Notes |
+|---|---|---|---|
+| 15762 | ConvPVM smoke test | 30 min | Results in `pvm3d_data/results_smoke/job15762`. Fails unless checkpoint_final, summary.json (52 cases) and pvm_config.json all exist. |
+| 15763 | Second S1_mamba job | 48 h, capacity 4 | 7 runs to go: AMOS noInnerSkip, dd and TinyUNet, plus the ones resuming from 15757. |
+| 15764 | S1b ConvPVM | 48 h, capacity 4 | 21 runs. Runs only if the smoke test succeeds (`--dependency=afterok:15762 --kill-on-invalid-dep=yes`). |
+
+- **S1_mamba overall:** 41/49 runs done, 1 diverged (Liver noInnerSkip).
+- **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
+  - Hippocampus: 260 cases.
+  - Liver: 131 cases.
+  - AMOS: 360 cases, 300 CT / 60 MRI; `modality.json` written; the id≥500 rule agrees on every case.
 - **GPU use:** reads 100% at capacity 4, with 8–13 of 80 GiB memory used. Keep capacity at 4.
-- **Done:** Hippocampus and Liver verified OK.
-- **Not downloaded yet:** ACDC (CREATIS registration), KiTS23 (third-party downloader, needs Rohan's OK), BraTS21
-  (Kaggle; Rohan's token), BTCV (Synapse access, Rohan requested it).
+- **Not downloaded yet:**
+  - ACDC: needs CREATIS registration.
+  - KiTS23: third-party downloader, needs Rohan's OK.
+  - BraTS21: Kaggle, needs Rohan's token.
+  - BTCV: Synapse; Rohan has requested access.
 - Gate A (nnU-Net parity with Revisited on ACDC and KiTS) is blocked until ACDC and KiTS arrive.
 
 ## Code added in this stretch (all pushed)
@@ -159,7 +175,7 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
 
 ## Next steps, in order
 
-1. **ConvPVM hybrid: built, needs Rohan's OK to submit.** Code is in `pvm3d/hybrid.py` and
+1. **ConvPVM hybrid: built; submitted as 15762 (smoke) and 15764 (S1b), both pending.** Code is in `pvm3d/hybrid.py` and
    `pvm3d/nnunet_trainers/trainers_convpvm.py`. The run file is `scripts/cluster/runs/S1b_convpvm.txt`: 21 runs,
    Hippocampus 5 folds plus Liver and AMOS fold 0.
    - **Design:**
@@ -186,15 +202,14 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
 
      On 6-stage plans the match is within 0.3%.
    - **Laptop checks:** a smoke run passed (trains, validates, writes `pvm_config.json`); tests 148 passed.
-   - **Submit:** `sbatch --time=48:00:00 scripts/cluster/slurm/train.sbatch scripts/cluster/runs/S1b_convpvm.txt 4`.
    - **Afterwards:** eval3d on the ConvPVM runs, then stats3d with `--ref nnUNetTrainerTinyUNet_matchS`, then
      `scripts/mamba_knockout.py` on `nnUNetTrainerConvPVM_S`.
 2. **Significance tests for Liver and AMOS,** once their runs finish:
    - The cluster runs eval3d and packs the CSVs into `pvm3d_data/exports/` with a sha256.
    - Rohan scps them to `results/cluster_exports/`.
    - Run stats3d as was done for Hippocampus (see the Hippocampus paired-tests results above).
-3. **On the cluster (Rohan approves there):** pull, AMOS verify, the second train job, and later eval3d + knockout on
-   the AMOS and Liver runs.
+3. **On the cluster (Rohan approves there):** when the runs finish, eval3d and knockout on the Liver and AMOS runs,
+   then the export archives.
 4. **Decide the paper's direction** after AMOS fold 0 and the ConvPVM results. Then update the roadmap's thesis,
    hypotheses, and experiment matrix (docs/3d_journal_roadmap.md still describes the original method-paper plan).
 5. **Pending from Rohan:** the earlier request to look at the "MFSR" architecture and judge whether it's useful. It
