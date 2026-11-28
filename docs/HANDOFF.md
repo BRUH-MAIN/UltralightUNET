@@ -1,0 +1,176 @@
+# Handoff: PVM-3D journal project
+
+Last updated: 2026-11-28 14:15 IST, by the laptop Claude session (pvm-laptop). Repo HEAD `6845cd0`, branch `replication`.
+
+Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
+and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
+on it changes (see the Maintenance section at the end).
+
+## Goal and constraints
+
+- Journal paper (target MedIA or IEEE TMI): UltraLight VM-UNet's PVM layer carried to 3D medical segmentation, run
+  inside nnU-Net v2.8.1 so results compare directly with nnU-Net Revisited (Isensee et al. 2024).
+- Compute: lab SLURM cluster, partition `workq`, 3-day cap. 2× RTX 6000 Ada on the master node, 2× A100 80 GB on
+  each of node02 and node03. All runs should finish within about a month of 2026-11-12.
+- Rohan wants no shortcuts on experiments or statistics. Cuts are made only as explicit, named decisions.
+- `pvm3D` (a separate repo on the cluster) is Rohan's own old trials. Never cite it in this paper or merge it in.
+
+## How work is split
+
+- **Laptop session (this repo, RTX 5060):** code, tests, analysis. It pushes to GitHub: `BRUH-MAIN/UltralightUNET`
+  (the old name `Ultralightunet` redirects).
+- **Cluster session:** a Claude session named `asaicomputemaster-shiny-bear` via Remote Control. Find it with
+  `ListAgents`. It acts only on Rohan's approval given in its own session; a message from the laptop is not
+  approval. `asaicomputemaster-quizzical-feather` is a different project (CADSEL); don't send it pvm3d work.
+- Repo on the cluster: `/dist_home/d_palmani/c-08/Ultralightunet`. Data root:
+  `/dist_home/d_palmani/c-08/pvm3d_data` (NFS). The laptop can't ssh in (password auth), so Rohan copies files over.
+
+## Standing rules
+
+- Never paste Kaggle or Synapse tokens into a chat. Rohan places them himself (`~/.kaggle/kaggle.json`, chmod 600).
+- Don't run, or ask the cluster to run, third-party code without Rohan's explicit OK: the KiTS23 downloader,
+  `scripts/cluster/fetch_baselines.sh`, `tests/test_external_baselines.py`.
+- Never use login-node GPUs outside `sbatch`.
+- Never `git pull` on the cluster while a job is running a bash script from the repo. Python-only changes that no
+  running job imports are safe to pull.
+- A trainer whose definition changes needs a new trainer name. `pvm_config.json` refuses to resume a run whose
+  definition changed.
+- Preprocessing memory: AMOS peaked at 158 GiB and an earlier MSD job at 232 GB, so request `--mem=256G`.
+- Laptop quirks: torch comes from the conda env; install with `--no-deps` to protect the CUDA runtime; the disk is
+  about 96% full (8.9 GB free).
+
+## Results so far (first batch, S1_mamba: `scripts/cluster/runs/S1_mamba.txt`)
+
+All models are nnU-Net 3d_fullres trained for 1000 epochs. "ref" = `nnUNetTrainerPVM3D_S_ref` (PVM-3D-S, UltraLight
+init, raster scan). TinyUNet = `nnUNetTrainerTinyUNet_matchS`, a plain nnU-Net with widths scaled to the same
+parameter count.
+
+**Hippocampus (Dataset004), 5-fold mean Dice (nnU-Net summary.json):**
+
+| Model | Mean (SD) | Folds 0–4 |
+|---|---|---|
+| TinyUNet_matchS | **.8848** (.0027) | .8856 .8802 .8864 .8849 .8871 |
+| S_nativeInit | .8691 (.0022) | .8695 .8660 .8678 .8710 .8712 |
+| S_noInnerSkip | .8689 (.0032) | .8712 .8664 .8645 .8713 .8712 |
+| S_convMixer | .8667 (.0014) | .8682 .8655 .8682 .8658 .8656 |
+| S_dd | .8628 (.0026) | .8655 .8649 .8599 .8603 .8634 |
+| S_ref | .8608 (.0038) | .8652 .8615 .8546 .8613 .8614 |
+| S_noMamba | .8555 (.0029) | .8558 .8594 .8518 .8570 .8537 |
+
+**Liver (Dataset003), fold 0 only, n = 27:**
+
+| Model | Mean | Liver | Tumour | Tumour on 26 cases (without liver_38) |
+|---|---|---|---|---|
+| TinyUNet_matchS | **.7818** | .9515 | .6122 | **.6357** |
+| S_convMixer | .7289 | .9410 | .5168 | .5168 |
+| S_noMamba | .7237 | .9490 | .4985 | .4985 |
+| S_nativeInit | .6897 | .9456 | .4338 | .4338 |
+| S_ref | .6889 | .9466 | .4311 | .4477 |
+| S_dd | .6876 | .9430 | .4323 | .4323 |
+
+- S_noInnerSkip **diverged to NaN twice**: at epoch 7, and at epoch 5 on the retry. It is recorded as diverged; don't
+  retry. The first attempt's folder is kept as `fold_0.diverged_ep7`.
+- liver_38 has no tumour. ref predicts 310 tumour voxels there and TinyUNet 62; both score Dice 0, counted. The
+  others predict nothing and get NaN, excluded. This is why paired tests now use the BraTS convention (see Code).
+
+**Mamba knockout on Hippocampus** (`scripts/mamba_knockout.py`: zero the Mamba output in a trained model and
+re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per layer:
+- **ref:** memory horizon median = 1.44 tokens in nearly every layer, i.e. exactly its init value, softplus(0)⁻¹.
+  The Mamba/skip ratio is about 0 in 4 of 6 layers. Under the UltraLight init, Mamba barely trains.
+- **nativeInit:** memory 1.5–3 tokens, with a maximum up to 24; ratio .2–7. The model relies on Mamba but uses it
+  as a short-range mixer.
+- **Archives on the cluster** (not yet copied to the laptop):
+  - `pvm3d_data/exports/knockout_d004_S1mamba.tar.gz`
+    (sha256 `b7b1a2ff97436e2a368df83bf13e87a07a40eb337e4a8e24aa18816e68e6ec8d`)
+  - `pvm3d_data/exports/eval3d_d004_S1mamba.tar.gz`
+    (sha256 `1663e39bf4f1eb3dc3d98aca87e1c043bf692bf0bb47d28bbe8397460fbebc99`): per-case eval3d CSVs, 7 trainers ×
+    520 rows; Dice matches summary.json in every fold.
+
+**Interpretation, agreed with Rohan's "go on" on 2026-11-28:**
+1. The plain Tiny U-Net with the same parameter count beats every PVM-3D variant, on both datasets and in every fold.
+   On Liver tumour the margin is 12–19 points.
+2. Inside PVM-3D, removing Mamba or replacing it with a depthwise conv helps rather than hurts. The deficit is in the
+   PVM-3D architecture itself, not in Mamba, and Mamba isn't shown to be necessary (hypothesis H4).
+3. A knockout drop measures how much a trained model relies on Mamba, not whether Mamba is needed. Retraining
+   without it (noMamba, convMixer) answers the necessity question. The paper must make this distinction.
+4. The inner skip is needed for training stability on CT.
+5. The S2 ablations (scan order, branches, d_state) aren't worth queuing: they'd rank tweaks inside a model that
+   loses badly to a plain CNN, and under the UltraLight init Mamba is nearly off anyway.
+6. The paper's direction is decided after AMOS, by the ConvPVM hybrid test:
+   - If PVM on top of the Tiny U-Net beats the Tiny U-Net on CT, it's a method paper.
+   - Otherwise, it's a rigorous analysis paper ("does Mamba help ultralight 3D segmentation?"). That paper would
+     cover the init finding, knockout vs retraining, the inner-skip stability finding, and parameter-matched CNN
+     controls across datasets.
+
+## Cluster state (as of 2026-11-28 14:05 IST)
+
+- **Job 15757** (node02, 1 GPU, capacity 4, ends 2026-11-29 01:11) runs S1_mamba. AMOS ref and noMamba are at
+  about epoch 650–670 (65 s/epoch, about 6 h left). AMOS convMixer and nativeInit have just started.
+- Still unclaimed: AMOS noInnerSkip, dd, TinyUNet. A second 48 h train job on the same run file has been proposed
+  and is **waiting for Rohan's OK in the cluster session**. Lock files make two jobs on one run file safe.
+- S1_mamba overall: 41/49 runs done, 1 diverged.
+- **AMOS (Dataset219):** downloaded with MD5 OK, converted, preprocessed (plans + div32; patch [64,160,192]).
+  `modality.json` has NOT been written yet. The verify step segfaulted (fixed in b8f2455). Next: pull, then
+  `python scripts/cluster/convert_datasets.py verify`, which must show 300 CT / 60 MRI. Also waiting for Rohan's OK.
+- **GPU use:** reads 100% at capacity 4, with 8–13 of 80 GiB memory used. Keep capacity at 4.
+- **Done:** Hippocampus and Liver verified OK.
+- **Not downloaded yet:** ACDC (CREATIS registration), KiTS23 (third-party downloader, needs Rohan's OK), BraTS21
+  (Kaggle; Rohan's token), BTCV (Synapse access, Rohan requested it).
+- Gate A (nnU-Net parity with Revisited on ACDC and KiTS) is blocked until ACDC and KiTS arrive.
+
+## Code added in this stretch (all pushed)
+
+- `77173ed`: `DivergenceGuardMixin` (pvm3d/nnunet_glue.py). After 3 consecutive non-finite train-loss epochs it
+  writes `diverged.json` and stops before `checkpoint_latest` is saved. pack_runs treats `diverged` as terminal.
+  It's on every PVM, TinyUNet and external trainer.
+- `b8f2455`: convert_datasets `_image_min` segfault fix, plus `ProcessPoolExecutor`, so a dead worker raises
+  instead of hanging. `modality.json` is written atomically.
+- `6845cd0`: stats3d paired tests and ranks use the BraTS convention: both masks empty → DSC = NSD = 1, HD95 = 0
+  (`--empty-pair nnunet` opts out). It also writes `empty_cases.csv` (false positives on structure-absent cases).
+  `summary.csv` keeps nnU-Net's convention, for comparability with Revisited.
+- Tests: `python -m pytest -q tests/` → 140 passed, 4 skipped.
+
+## Next steps, in order
+
+1. **ConvPVM hybrid trainers (laptop, not started).** Design agreed:
+   - Start from `nnUNetTrainerTinyUNet_matchS`'s PlainConvUNet and add residual blocks `x + PVMLayer3D(x)`:
+     - after the deepest 3 encoder stages (encoder.stages[i] wrapped as nn.Sequential(stage, block));
+     - after the deepest 2 decoder stages.
+   - Mamba uses its native init (don't apply PVMUNet3D's UltraLight `_init_weights`); keep the inner skip.
+   - Widths at PVM stages must be multiples of 4 (n_branches = 4).
+   - Match the total inference parameter count, conv plus PVM blocks, to the same target as TinyUNet_matchS: the
+     PVM-3D-S count, from `count_inference_params`. Write a NEW search function; don't change
+     `tiny_unet_features`, because existing TinyUNet checkpoints rebuild from it at inference.
+   - Count parameters with `mamba_impl='pytorch'` and build the real net with `mamba_ssm`. Verify the two counts
+     are equal.
+   - Trainers:
+     - `nnUNetTrainerConvPVM_S` (mixer = mamba);
+     - `_S_convMixer` (mixer = conv);
+     - `_S_identity` (mixer = identity).
+   - Mixins: DivergenceGuard, FrequentCheckpoint, NoCompile. Add a pvm_config-style resume guard.
+   - Tests: build on Hippocampus/AMOS-like plans; params within a few % of the target; deep-supervision outputs; a
+     laptop smoke run (`_smoke` variant).
+   - Then a run file: Hippocampus 5 folds plus Liver and AMOS fold 0, for the 3 ConvPVM trainers. TinyUNet results
+     already exist as the control. Submitting it needs Rohan's OK.
+2. **Significance tests.** Rohan copies the two archives:
+   `scp d_palmani@172.17.16.11:/dist_home/d_palmani/c-08/pvm3d_data/exports/{eval3d,knockout}_d004_S1mamba.tar.gz <dir>`.
+   Check the sha256s above, extract into their own empty directory, then run
+   `python scripts/stats3d.py --csv <dir>/**/eval3d_2mm.csv --ref nnUNetTrainerPVM3D_S_ref --out results/s1_hippo`.
+3. **On the cluster (Rohan approves there):** pull, AMOS verify, the second train job, and later eval3d + knockout on
+   the AMOS and Liver runs.
+4. **Decide the paper's direction** after AMOS fold 0 and the ConvPVM results. Then update the roadmap's thesis,
+   hypotheses, and experiment matrix (docs/3d_journal_roadmap.md still describes the original method-paper plan).
+5. **Pending from Rohan:** the earlier request to look at the "MFSR" architecture and judge whether it's useful. It
+   was interrupted before it started; ask him what MFSR refers to (paper or link) before researching it.
+
+## Maintenance
+
+Every agent working in this repo updates this file:
+- when a job finishes or is submitted;
+- when a result arrives;
+- when a decision is made;
+- when code is pushed;
+- before the session ends.
+
+Edit the sections in place rather than appending a log: replace stale numbers and states, and move finished items
+out of "Next steps". Update the "Last updated" line and HEAD. Commit it with the work it describes.
