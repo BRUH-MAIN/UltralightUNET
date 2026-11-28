@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-29 00:25 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-29 01:15 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -148,34 +148,29 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
      cover the init finding, knockout vs retraining, the inner-skip stability finding, and parameter-matched CNN
      controls across datasets.
 
-## Cluster state (as of 2026-11-28 17:02 IST)
+## Cluster state (as of 2026-11-29 01:07 IST)
 
 The cluster has pulled commit `9ddda07`. Rohan approved all four proposed steps.
 
-**Running:** job 15757 (node02, 1 GPU, capacity 4, ends 2026-11-29 01:11), on S1_mamba.
+**Job 15757 completed** at 2026-11-29 01:07 (exit 0, MaxRSS 119 of 160 GiB). Four AMOS runs stopped at its hard
+stop and resume from `checkpoint_latest` in 15763:
 
-| AMOS run | Epoch | Time left |
-|---|---|---|
-| ref | 813 | ≈3.3 h |
-| noMamba | 839 | ≈2.8 h |
-| convMixer | 157 | ≈15.6 h |
-| nativeInit | 162 | ≈14.9 h |
-
-convMixer and nativeInit will be cut at 15757's time limit. They resume from `checkpoint_latest` in 15763: the lock
-is released or goes stale after 15 min.
-
-**Pending, waiting for a GPU** (another user holds node02's second A100):
-
-| Job | What | Limit | Notes |
+| AMOS run | Epoch | Training left | Then validation |
 |---|---|---|---|
-| 15762 | ConvPVM smoke test | 30 min | Results in `pvm3d_data/results_smoke/job15762`. Fails unless checkpoint_final, summary.json (52 cases) and pvm_config.json all exist. |
-| 15763 | Second S1_mamba job | 48 h, capacity 4 | 7 runs to go: AMOS noInnerSkip, dd and TinyUNet, plus the ones resuming from 15757. |
-| 15764 | S1b ConvPVM | 48 h, capacity 4 | 21 runs. Runs only if the smoke test succeeds (`--dependency=afterok:15762 --kill-on-invalid-dep=yes`). |
+| convMixer | 586 | ≈7.7 h | ≈3 h |
+| nativeInit | 608 | ≈7.0 h | ≈3 h |
+| dd | 82 | ≈16.9 h | ≈3 h |
+| TinyUNet | 65 (44 s/epoch) | ≈11.5 h | ≈3 h |
 
-- **S1_mamba overall (00:17, 11-29):** 43/49 runs done, 2 diverged (Liver and AMOS noInnerSkip).
-  - AMOS convMixer is at epoch 542 (≈8.3 h left), nativeInit at 562 (≈7.6 h), dd at 38 (≈17 h).
-  - TinyUNet launched at 00:17.
-  - 15757's time limit cuts all of these; they resume in 15763.
+**Jobs:**
+
+| Job | What | State (01:07) |
+|---|---|---|
+| 15762 | ConvPVM smoke test | Started 01:06 on node02 |
+| 15763 | Second S1_mamba job | Pending |
+| 15764 | S1b ConvPVM | Held until 15762 succeeds |
+
+- **S1_mamba overall:** 43/49 runs done, 2 diverged (Liver and AMOS noInnerSkip).
 - **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
   - Hippocampus: 260 cases.
   - Liver: 131 cases.
