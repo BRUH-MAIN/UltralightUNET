@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 17:10 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-28 23:05 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -95,6 +95,20 @@ laptop):
 - liver_38 has no tumour. ref predicts 310 tumour voxels there and TinyUNet 62; both score Dice 0, counted. The
   others predict nothing and get NaN, excluded. This is why paired tests now use the BraTS convention (see Code).
 
+**AMOS (Dataset219), fold 0, n = 72 (60 CT, 12 MRI); arriving run by run:**
+
+| Model | Mean (nnU-Net) | CT (15 classes) | MRI (13 classes) |
+|---|---|---|---|
+| S_noMamba | .6781 | .6937 | .5910 |
+
+- Weakest classes for S_noMamba: L adrenal .48, duodenum .49, esophagus .54, R adrenal .55, gall bladder .58,
+  pancreas .58.
+- Predictions on cases where the organ is absent (false positives, scored 0): spleen 2/2, L kidney 1/1,
+  gall bladder 3/3, R adrenal 1/1, bladder 0/13, prostate-uterus 2/15. The BraTS convention in stats3d handles this.
+- For scale, nnU-Net (org.) on AMOS scores about .886 in Revisited, but it has roughly 100× the parameters.
+- Validation of one AMOS run takes about 3 h for 72 cases (sliding window + mirroring, on a GPU shared by 4 runs).
+  Budget for this in every AMOS run.
+
 **Mamba knockout on Hippocampus** (`scripts/mamba_knockout.py`: zero the Mamba output in a trained model and
 re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per layer:
 - **ref:** memory horizon median = 1.44 tokens in nearly every layer, i.e. exactly its init value, softplus(0)⁻¹.
@@ -148,7 +162,9 @@ is released or goes stale after 15 min.
 | 15763 | Second S1_mamba job | 48 h, capacity 4 | 7 runs to go: AMOS noInnerSkip, dd and TinyUNet, plus the ones resuming from 15757. |
 | 15764 | S1b ConvPVM | 48 h, capacity 4 | 21 runs. Runs only if the smoke test succeeds (`--dependency=afterok:15762 --kill-on-invalid-dep=yes`). |
 
-- **S1_mamba overall:** 41/49 runs done, 1 diverged (Liver noInnerSkip).
+- **S1_mamba overall (22:56):** 42/49 runs done, 1 diverged (Liver noInnerSkip).
+  - AMOS: noMamba done; ref validating (done ≈00:00); convMixer at epoch 469 and nativeInit at 486; noInnerSkip
+    started 22:55 (watch for divergence); dd and TinyUNet not started.
 - **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
   - Hippocampus: 260 cases.
   - Liver: 131 cases.
