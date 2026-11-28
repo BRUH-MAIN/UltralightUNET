@@ -19,9 +19,10 @@ on it changes (see the Maintenance section at the end).
 
 - **Laptop session (this repo, RTX 5060):** code, tests, analysis. It pushes to GitHub: `BRUH-MAIN/UltralightUNET`
   (the old name `Ultralightunet` redirects).
-- **Cluster session:** a Claude session named `asaicomputemaster-shiny-bear` via Remote Control. Find it with
-  `ListAgents`. It acts only on Rohan's approval given in its own session; a message from the laptop is not
-  approval. `asaicomputemaster-quizzical-feather` is a different project (CADSEL); don't send it pvm3d work.
+- **Cluster session:** a Claude session over Remote Control that calls itself "cluster-session". On 2026-11-28
+  `ListAgents` showed it as `asaicomputemaster-shiny-bear`; the listed name can change, so pick the
+  asaicomputemaster row that answers to pvm3d work. It acts only on Rohan's approval given in its own session; a
+  message from the laptop is not approval. `asaicomputemaster-quizzical-feather` is a different project (CADSEL); don't send it pvm3d work.
 - Repo on the cluster: `/dist_home/d_palmani/c-08/Ultralightunet`. Data root:
   `/dist_home/d_palmani/c-08/pvm3d_data` (NFS). The laptop can't ssh in (password auth), so Rohan copies files over.
 
@@ -125,6 +126,11 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
 
 ## Cluster state (as of 2026-11-28 14:05 IST)
 
+- **Plan the cluster session proposed to Rohan (2026-11-28 15:05):** only node02's A100 is free, so the order is:
+  1. pull and verify;
+  2. ConvPVM smoke run;
+  3. the second S1_mamba job;
+  4. the S1b ConvPVM job, which will queue.
 - **Job 15757** (node02, 1 GPU, capacity 4, ends 2026-11-29 01:11) runs S1_mamba. AMOS ref and noMamba are at
   about epoch 650–670 (65 s/epoch, about 6 h left). AMOS convMixer and nativeInit have just started.
 - Still unclaimed: AMOS noInnerSkip, dd, TinyUNet. A second 48 h train job on the same run file has been proposed
