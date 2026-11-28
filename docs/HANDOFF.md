@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 23:05 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
+Last updated: 2026-11-28 23:40 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -99,7 +99,13 @@ laptop):
 
 | Model | Mean (nnU-Net) | CT (15 classes) | MRI (13 classes) |
 |---|---|---|---|
+| S_ref | .6854 | .7036 | .5837 |
 | S_noMamba | .6781 | .6937 | .5910 |
+
+- **ref vs noMamba (fold-level only; per-case paired test still to do):** AMOS is the first dataset where keeping
+  Mamba helps: +0.73 overall and +1.0 on CT.
+  - The biggest gains are on elongated structures: esophagus +4.4, aorta +1.0, stomach +2.0, postcava +1.3.
+  - On MRI, noMamba is slightly better (−0.7). These are single-fold numbers; wait for the paired test.
 
 - Weakest classes for S_noMamba: L adrenal .48, duodenum .49, esophagus .54, R adrenal .55, gall bladder .58,
   pancreas .58.
@@ -162,9 +168,11 @@ is released or goes stale after 15 min.
 | 15763 | Second S1_mamba job | 48 h, capacity 4 | 7 runs to go: AMOS noInnerSkip, dd and TinyUNet, plus the ones resuming from 15757. |
 | 15764 | S1b ConvPVM | 48 h, capacity 4 | 21 runs. Runs only if the smoke test succeeds (`--dependency=afterok:15762 --kill-on-invalid-dep=yes`). |
 
-- **S1_mamba overall (22:56):** 42/49 runs done, 1 diverged (Liver noInnerSkip).
-  - AMOS: noMamba done; ref validating (done ≈00:00); convMixer at epoch 469 and nativeInit at 486; noInnerSkip
-    started 22:55 (watch for divergence); dd and TinyUNet not started.
+- **S1_mamba overall (23:35):** 43/49 runs done, 1 diverged (Liver noInnerSkip).
+  - AMOS ref and noMamba are done.
+  - convMixer is at epoch 503 (≈9 h left) and nativeInit at 522 (≈8.5 h).
+  - noInnerSkip is at epoch 36 with no NaN so far.
+  - dd launched at 23:35. TinyUNet hasn't started; it is the key control and will start in 15763.
 - **Datasets verified OK** (`convert_datasets.py verify`, 2026-11-28):
   - Hippocampus: 260 cases.
   - Liver: 131 cases.
