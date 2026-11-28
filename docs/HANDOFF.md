@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 14:15 IST, by the laptop Claude session (pvm-laptop). Repo HEAD `6845cd0`, branch `replication`.
+Last updated: 2026-11-28 15:00 IST, by the laptop Claude session (pvm-laptop). Repo HEAD `d368715`, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -57,6 +57,27 @@ parameter count.
 | S_ref | .8608 (.0038) | .8652 .8615 .8546 .8613 .8614 |
 | S_noMamba | .8555 (.0029) | .8558 .8594 .8518 .8570 .8537 |
 
+**Hippocampus paired tests** (per-case Wilcoxon + Holm, paired-bootstrap 95% CI, n = 260 cases; run 2026-11-28 on the
+laptop):
+- **Archives:** both checksums verified. Extracted to `results/cluster_exports/{eval3d,knockout}/` (gitignored).
+- **Outputs:** `results/s1_hippo/ref_<trainer>/{paired,summary,ranks,empty_cases}.csv`.
+
+| Comparison | DSC difference (points) | 95% CI | p (Holm) |
+|---|---|---|---|
+| TinyUNet − ref | +2.40 | [2.12, 2.70] | 5e-37 |
+| TinyUNet − best PVM (nativeInit) | +1.57 | [1.32, 1.84] | 1e-27 |
+| nativeInit − ref | +0.83 | [0.63, 1.04] | 2e-13 |
+| convMixer − ref | +0.59 | [0.31, 0.88] | 3e-4 |
+| ref − noMamba | +0.53 | [0.30, 0.76] | 4e-6 |
+| dd − ref | +0.20 | [−0.02, 0.43] | 0.19 (n.s.) |
+| nativeInit − convMixer | +0.24 | [−0.02, 0.50] | 0.015; NSD and HD95 n.s. |
+
+- TinyUNet is also better on NSD and HD95 against every PVM variant (all p < 1e-4).
+- **Bootstrap ranks:** TinyUNet 1 (always) > nativeInit ≈ noInnerSkip > convMixer > dd > ref > noMamba.
+- **Hippocampus has no empty structures,** so the empty-case convention doesn't matter here.
+- **Bottom line:** with native init, Mamba is at most marginally better than a depthwise conv. Under the UltraLight
+  init it's worse than the conv.
+
 **Liver (Dataset003), fold 0 only, n = 27:**
 
 | Model | Mean | Liver | Tumour | Tumour on 26 cases (without liver_38) |
@@ -79,7 +100,7 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
   The Mamba/skip ratio is about 0 in 4 of 6 layers. Under the UltraLight init, Mamba barely trains.
 - **nativeInit:** memory 1.5–3 tokens, with a maximum up to 24; ratio .2–7. The model relies on Mamba but uses it
   as a short-range mixer.
-- **Archives on the cluster** (not yet copied to the laptop):
+- **Archives on the cluster** (copied to the laptop on 2026-11-28, see above):
   - `pvm3d_data/exports/knockout_d004_S1mamba.tar.gz`
     (sha256 `b7b1a2ff97436e2a368df83bf13e87a07a40eb337e4a8e24aa18816e68e6ec8d`)
   - `pvm3d_data/exports/eval3d_d004_S1mamba.tar.gz`
@@ -152,10 +173,10 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
      laptop smoke run (`_smoke` variant).
    - Then a run file: Hippocampus 5 folds plus Liver and AMOS fold 0, for the 3 ConvPVM trainers. TinyUNet results
      already exist as the control. Submitting it needs Rohan's OK.
-2. **Significance tests.** Rohan copies the two archives:
-   `scp d_palmani@172.17.16.11:/dist_home/d_palmani/c-08/pvm3d_data/exports/{eval3d,knockout}_d004_S1mamba.tar.gz <dir>`.
-   Check the sha256s above, extract into their own empty directory, then run
-   `python scripts/stats3d.py --csv <dir>/**/eval3d_2mm.csv --ref nnUNetTrainerPVM3D_S_ref --out results/s1_hippo`.
+2. **Significance tests for Liver and AMOS,** once their runs finish:
+   - The cluster runs eval3d and packs the CSVs into `pvm3d_data/exports/` with a sha256.
+   - Rohan scps them to `results/cluster_exports/`.
+   - Run stats3d as was done for Hippocampus (see the Hippocampus paired-tests results above).
 3. **On the cluster (Rohan approves there):** pull, AMOS verify, the second train job, and later eval3d + knockout on
    the AMOS and Liver runs.
 4. **Decide the paper's direction** after AMOS fold 0 and the ConvPVM results. Then update the roadmap's thesis,
