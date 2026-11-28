@@ -1,0 +1,16 @@
+# S1b -- ConvPVM hybrid (decided 2026-11-28, after S1_mamba): does a token mixer, and Mamba
+# specifically, add anything ON TOP of a strong conv U-Net at the same parameter budget?
+# Motivation (docs/HANDOFF.md): TinyUNet_matchS beats every PVM-3D variant (Hippocampus +1.6-2.4
+# DSC, Liver tumour +12-19); inside PVM-3D a depthwise conv does as well as Mamba.
+# ConvPVM = TinyUNet's backbone + residual PVM blocks (deep 3 encoder + 2 decoder stages), backbone
+# matched for the Mamba variant and shared by all three (pvm3d/hybrid.py). Control: TinyUNet_matchS,
+# trained on the same folds in S1_mamba. Same datasets/folds as S1_mamba.
+4   3d_fullres  0-4  nnUNetTrainerConvPVM_S                # Mamba mixer, native init
+4   3d_fullres  0-4  nnUNetTrainerConvPVM_S_convMixer      # depthwise-conv mixer
+4   3d_fullres  0-4  nnUNetTrainerConvPVM_S_identity       # no mixer (LN + proj only)
+3   3d_fullres  0    nnUNetTrainerConvPVM_S
+3   3d_fullres  0    nnUNetTrainerConvPVM_S_convMixer
+3   3d_fullres  0    nnUNetTrainerConvPVM_S_identity
+219 3d_fullres  0    nnUNetTrainerConvPVM_S
+219 3d_fullres  0    nnUNetTrainerConvPVM_S_convMixer
+219 3d_fullres  0    nnUNetTrainerConvPVM_S_identity

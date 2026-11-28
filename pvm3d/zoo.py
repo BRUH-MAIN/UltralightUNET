@@ -38,7 +38,7 @@ def load_plans(dataset=None, plans='nnUNetPlans', configuration='3d_fullres', pl
 
 
 _OUR_TRAINER_MODULES = ('pvm3d.nnunet_trainers.trainers_pvm3d', 'pvm3d.nnunet_trainers.trainers_baselines',
-                        'pvm3d.nnunet_trainers.trainers_external')
+                        'pvm3d.nnunet_trainers.trainers_external', 'pvm3d.nnunet_trainers.trainers_convpvm')
 
 
 def find_trainer(name):

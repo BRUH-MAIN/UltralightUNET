@@ -1,6 +1,6 @@
 # Handoff: PVM-3D journal project
 
-Last updated: 2026-11-28 15:00 IST, by the laptop Claude session (pvm-laptop). Repo HEAD `d368715`, branch `replication`.
+Last updated: 2026-11-28 15:30 IST, by the laptop Claude session (pvm-laptop). Repo HEAD: see git log, branch `replication`.
 
 Read this first in a fresh session. Then read [3d_journal_roadmap.md](3d_journal_roadmap.md) for the full plan,
 and [scripts/cluster/README.md](../scripts/cluster/README.md) for how jobs run. Update this file whenever something
@@ -153,26 +153,36 @@ re-evaluate). Mean DSC drop: ref .131, nativeInit .667, noInnerSkip .826. Per la
 
 ## Next steps, in order
 
-1. **ConvPVM hybrid trainers (laptop, not started).** Design agreed:
-   - Start from `nnUNetTrainerTinyUNet_matchS`'s PlainConvUNet and add residual blocks `x + PVMLayer3D(x)`:
-     - after the deepest 3 encoder stages (encoder.stages[i] wrapped as nn.Sequential(stage, block));
-     - after the deepest 2 decoder stages.
-   - Mamba uses its native init (don't apply PVMUNet3D's UltraLight `_init_weights`); keep the inner skip.
-   - Widths at PVM stages must be multiples of 4 (n_branches = 4).
-   - Match the total inference parameter count, conv plus PVM blocks, to the same target as TinyUNet_matchS: the
-     PVM-3D-S count, from `count_inference_params`. Write a NEW search function; don't change
-     `tiny_unet_features`, because existing TinyUNet checkpoints rebuild from it at inference.
-   - Count parameters with `mamba_impl='pytorch'` and build the real net with `mamba_ssm`. Verify the two counts
-     are equal.
-   - Trainers:
-     - `nnUNetTrainerConvPVM_S` (mixer = mamba);
-     - `_S_convMixer` (mixer = conv);
-     - `_S_identity` (mixer = identity).
-   - Mixins: DivergenceGuard, FrequentCheckpoint, NoCompile. Add a pvm_config-style resume guard.
-   - Tests: build on Hippocampus/AMOS-like plans; params within a few % of the target; deep-supervision outputs; a
-     laptop smoke run (`_smoke` variant).
-   - Then a run file: Hippocampus 5 folds plus Liver and AMOS fold 0, for the 3 ConvPVM trainers. TinyUNet results
-     already exist as the control. Submitting it needs Rohan's OK.
+1. **ConvPVM hybrid: built, needs Rohan's OK to submit.** Code is in `pvm3d/hybrid.py` and
+   `pvm3d/nnunet_trainers/trainers_convpvm.py`. The run file is `scripts/cluster/runs/S1b_convpvm.txt`: 21 runs,
+   Hippocampus 5 folds plus Liver and AMOS fold 0.
+   - **Design:**
+     - TinyUNet's PlainConvUNet with residual `x + PVMLayer3D(x)` blocks after the deepest 3 encoder stages and the
+       deepest 2 decoder stages.
+     - Mamba keeps its native init.
+     - Widths at PVM stages are multiples of 4.
+     - The backbone is matched for the Mamba variant to PVM3D_S's parameter count and shared by all three
+       variants, so they differ only in the mixer.
+   - **Trainers:**
+     - `nnUNetTrainerConvPVM_S` (Mamba);
+     - `_S_convMixer`;
+     - `_S_identity` (LayerNorm and linear projection only);
+     - `_S_smoke`.
+     - The control is TinyUNet_matchS from S1_mamba.
+   - **Hippocampus parameter counts on the real plans:**
+
+     | Model | Widths | Params |
+     |---|---|---|
+     | TinyUNet | [2,5,10,19] | 32,827 |
+     | ConvPVM Mamba | [3,8,8,16] | 31,925 (−2.7%) |
+     | ConvPVM convMixer | [3,8,8,16] | 31,201 |
+     | ConvPVM identity | [3,8,8,16] | 30,365 |
+
+     On 6-stage plans the match is within 0.3%.
+   - **Laptop checks:** a smoke run passed (trains, validates, writes `pvm_config.json`); tests 148 passed.
+   - **Submit:** `sbatch --time=48:00:00 scripts/cluster/slurm/train.sbatch scripts/cluster/runs/S1b_convpvm.txt 4`.
+   - **Afterwards:** eval3d on the ConvPVM runs, then stats3d with `--ref nnUNetTrainerTinyUNet_matchS`, then
+     `scripts/mamba_knockout.py` on `nnUNetTrainerConvPVM_S`.
 2. **Significance tests for Liver and AMOS,** once their runs finish:
    - The cluster runs eval3d and packs the CSVs into `pvm3d_data/exports/` with a sha256.
    - Rohan scps them to `results/cluster_exports/`.

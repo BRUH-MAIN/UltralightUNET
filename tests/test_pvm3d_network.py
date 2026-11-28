@@ -191,7 +191,8 @@ def test_trainers_discoverable_via_nnUNet_extTrainer():
     mid-iteration (a test-harness artifact, not a CLI failure)."""
     import subprocess
     names = ['nnUNetTrainerPVM3D_S', 'nnUNetTrainerPVM3D_S_dd', 'nnUNetTrainerPVM3DFinal_S_frac25',
-             'nnUNetTrainerTinyUNet_matchS', 'nnUNetTrainer_frac10', 'nnUNetTrainerPVM3D_S_AdamWCos50']
+             'nnUNetTrainerTinyUNet_matchS', 'nnUNetTrainer_frac10', 'nnUNetTrainerPVM3D_S_AdamWCos50',
+             'nnUNetTrainerConvPVM_S', 'nnUNetTrainerConvPVM_S_identity']
     code = ('from nnunetv2.utilities.find_objects import recursive_find_trainer_class_by_name as f\n'
             'from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer\n'
             f'for n in {names!r}:\n'
@@ -253,3 +254,55 @@ def test_mamba_ssm_package_imports():
     at import -- which is how a missing `transformers` slipped through once."""
     import mamba_ssm  # noqa: F401
     from mamba_ssm import Mamba  # noqa: F401
+
+
+# ---------------------------------------------------------------- ConvPVM hybrid
+def _convpvm_module():
+    return importlib.import_module('pvm3d.nnunet_trainers.trainers_convpvm')
+
+
+@pytest.mark.parametrize('strides', [[[1, 1, 1]] + [[2, 2, 2]] * 3,                       # Hippocampus-like, 4 stages
+                                     [[1, 1, 1], [1, 2, 2], [2, 2, 2], [2, 2, 2], [2, 2, 2], [1, 2, 2]]])  # AMOS-like
+@pytest.mark.parametrize('mixer', ['mamba', 'conv', 'identity'])
+def test_convpvm_matches_tinyunet_budget_and_trains(strides, mixer):
+    from pvm3d.hybrid import PVMResBlock3D, build_conv_pvm_matched, pvm_stage_indices
+    mod = _convpvm_module()
+    cm = fake_cm(strides)
+    target = mod.matched_target(cm, 1, 3)
+    cfg = {**mod.nnUNetTrainerConvPVM.HYBRID, 'mixer': mixer, 'mamba_impl': IMPL}
+    net = build_conv_pvm_matched(target, cfg, cm, 1, 3, enable_deep_supervision=True).to(DEV)
+    p = count_inference_params(net)
+    assert abs(p - target) / target < (0.05 if mixer == 'mamba' else 0.10), (p, target)  # backbone matched for mamba
+    blocks = [m for m in net.modules() if isinstance(m, PVMResBlock3D)]
+    enc_idx, dec_w = pvm_stage_indices(len(strides), 3, 2)
+    assert len(blocks) == len(enc_idx) + len(dec_w)
+    assert all(b.pvm.input_dim % 4 == 0 for b in blocks)
+    x = torch.randn(1, 1, 16, 32, 32, device=DEV)
+    outs = net(x)
+    assert isinstance(outs, (list, tuple)) and outs[0].shape == (1, 3, 16, 32, 32)
+    sum(o.float().mean() for o in outs).backward()
+    no_grad = [n_ for n_, q in net.named_parameters() if q.requires_grad and q.grad is None]
+    assert not no_grad, f'parameters disconnected from the loss: {no_grad}'
+
+
+def test_convpvm_variants_share_one_backbone():
+    """The mixer comparison is only clean if the conv backbone is identical."""
+    from pvm3d.hybrid import build_conv_pvm_matched
+    mod = _convpvm_module()
+    cm = fake_cm([[1, 1, 1]] + [[2, 2, 2]] * 3)
+    target = mod.matched_target(cm, 1, 3)
+    widths = {m: list(build_conv_pvm_matched(target, {**mod.nnUNetTrainerConvPVM.HYBRID, 'mixer': m,
+                                                       'mamba_impl': 'pytorch'}, cm, 1, 3).encoder.output_channels)
+              for m in ('mamba', 'conv', 'identity')}
+    assert widths['mamba'] == widths['conv'] == widths['identity'], widths
+
+
+@cuda_only
+def test_convpvm_param_count_same_for_both_mamba_backends():
+    from pvm3d.hybrid import _build
+    mod = _convpvm_module()
+    cm = fake_cm([[1, 1, 1]] + [[2, 2, 2]] * 3)
+    feats = [16, 32, 64, 128]
+    n = {impl: count_inference_params(_build(feats, {**mod.nnUNetTrainerConvPVM.HYBRID, 'mamba_impl': impl},
+                                             cm, 1, 3, False, False)) for impl in ('pytorch', 'mamba_ssm')}
+    assert n['pytorch'] == n['mamba_ssm'], n
