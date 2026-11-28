@@ -11,7 +11,8 @@ import pytest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'scripts'))
 
-from stats3d import fold_scores, holm, paired_tests, per_case, rank_stability  # noqa: E402
+from stats3d import (empty_as_true_negative, empty_case_table, fold_scores, holm, paired_tests,  # noqa: E402
+                     per_case, rank_stability)
 
 
 def synth(effects, n_cases=40, seed=0, regions=('a', 'b')):
@@ -54,3 +55,25 @@ def test_rank_stability_orders_models():
     df = synth({'best': 0.03, 'mid': 0.0, 'worst': -0.03})
     r = rank_stability(per_case(df), n_boot=500, seed=0).set_index('model')
     assert r.loc['best', 'mean_rank'] < r.loc['mid', 'mean_rank'] < r.loc['worst', 'mean_rank']
+
+
+def test_empty_structure_convention_pairs_every_case():
+    """Liver case without tumour: model A hallucinates tumour (DSC 0), model B
+    correctly predicts nothing (eval3d: NaN). Under tn1 B gets credit and the
+    case stays in the pairing; under nnU-Net's convention it would drop out."""
+    nan = np.nan
+    df = pd.DataFrame(dict(
+        dataset='Dataset003_Liver', fold='0', region=['tumor'] * 4,
+        trainer=['A', 'A', 'B', 'B'], case=['c_empty', 'c_tumor', 'c_empty', 'c_tumor'],
+        dsc=[0.0, 0.6, nan, 0.5], nsd=[0.0, 0.5, nan, 0.4], hd95=[nan, 5.0, nan, 6.0],
+        gt_voxels=[0, 900, 0, 900], pred_voxels=[310, 800, 0, 700]))
+    t = empty_as_true_negative(df)
+    b_empty = t[(t.trainer == 'B') & (t.case == 'c_empty')].iloc[0]
+    assert (b_empty.dsc, b_empty.nsd, b_empty.hd95) == (1.0, 1.0, 0.0)
+    a_empty = t[(t.trainer == 'A') & (t.case == 'c_empty')].iloc[0]
+    assert a_empty.dsc == 0.0 and np.isnan(a_empty.hd95)          # the false positive is kept as a miss
+    assert per_case(t).dropna(subset=['dsc']).shape[0] == 4
+    assert per_case(df).dropna(subset=['dsc']).shape[0] == 3       # nnU-Net convention loses B's case
+    e = empty_case_table(df).set_index('trainer')
+    assert e.loc['A', 'n_false_positive'] == 1 and e.loc['B', 'n_false_positive'] == 0
+    assert (e.n_gt_empty == 1).all() and (e.n_missed == 0).all()

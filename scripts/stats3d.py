@@ -9,11 +9,22 @@ Outputs (in --out):
                      (fold score = mean over regions of the per-region mean over
                      cases -- the definition of nnU-Net's summary.json
                      foreground_mean, so it is comparable to Revisited's table)
+  empty_cases.csv    per dataset x model x region: cases whose GT is empty and how
+                     many got a non-empty prediction (false-positive detections),
+                     and GT non-empty cases predicted empty (missed structures)
   paired.csv         --ref vs every other model we trained, per dataset and
                      metric: n paired cases, mean difference (ref - other) with
                      a paired-bootstrap 95% CI, Wilcoxon signed-rank p, Holm-
                      corrected p (family = the comparisons within one dataset
                      and metric)
+                     Paired tests and ranks use the BraTS convention for empty
+                     structures (GT and prediction both empty -> DSC = NSD = 1,
+                     HD95 = 0): under nnU-Net's convention (NaN, dropped) a model
+                     that predicts tumour on a tumour-free case scores 0 while one
+                     that correctly predicts nothing drops out, so cases would be
+                     averaged over different denominators per model and the
+                     false positive would vanish from the pairing. --empty-pair
+                     nnunet restores nnU-Net's convention everywhere.
   ranks.csv          bootstrap rank stability per dataset (cases resampled,
                      ranks recomputed; mean rank and 95% interval) + mean rank
                      across datasets
@@ -88,6 +99,24 @@ def fold_scores(df):
     agg = per_fold.groupby(['dataset', 'trainer']).agg(['mean', 'std', 'count'])
     agg.columns = [f'{m}_{s}' for m, s in agg.columns]
     return agg.reset_index()
+
+
+def empty_as_true_negative(df):
+    """BraTS convention: both masks empty is a correct 'absent' call -> perfect
+    score. Exactly-one-empty rows keep eval3d's values (DSC = NSD = 0, HD95 NaN)."""
+    df = df.copy()
+    both = (df.gt_voxels == 0) & (df.pred_voxels == 0)
+    df.loc[both, ['dsc', 'nsd']] = 1.0
+    df.loc[both, 'hd95'] = 0.0
+    return df
+
+
+def empty_case_table(df):
+    ge, pe = df.gt_voxels == 0, df.pred_voxels == 0
+    g = df.assign(n=1, n_gt_empty=ge.astype(int), n_false_positive=(ge & ~pe).astype(int),
+                  n_missed=(~ge & pe).astype(int))
+    return g.groupby(['dataset', 'trainer', 'region'])[['n', 'n_gt_empty', 'n_false_positive', 'n_missed']] \
+        .sum().reset_index()
 
 
 def per_case(df):
@@ -285,6 +314,9 @@ def main():
     ap.add_argument('--ref', default='nnUNetTrainerPVM3D_S', help='model the paired tests compare against')
     ap.add_argument('--reference-table', default=os.path.join(REPO, 'pvm3d', 'reference', 'nnunet_revisited_dsc.csv'))
     ap.add_argument('--efficiency', nargs='*', default=[], help='flops3d / bench_infer3d JSON lines')
+    ap.add_argument('--empty-pair', choices=('tn1', 'nnunet'), default='tn1',
+                    help='GT+prediction both empty in paired tests/ranks: tn1 = DSC/NSD 1, HD95 0 (BraTS); '
+                         "nnunet = NaN, dropped. summary.csv always uses nnU-Net's convention")
     ap.add_argument('--n-boot', type=int, default=10000)
     ap.add_argument('--seed', type=int, default=12345)
     ap.add_argument('--out', default=os.path.join(REPO, 'results', 'paper'))
@@ -298,7 +330,8 @@ def main():
 
     summary = fold_scores(df)
     summary.to_csv(os.path.join(args.out, 'summary.csv'), index=False)
-    pc = per_case(df)
+    empty_case_table(df).to_csv(os.path.join(args.out, 'empty_cases.csv'), index=False)
+    pc = per_case(empty_as_true_negative(df) if args.empty_pair == 'tn1' else df)
     paired = paired_tests(pc, args.ref, args.n_boot, args.seed)
     paired.to_csv(os.path.join(args.out, 'paired.csv'), index=False)
     ranks = rank_stability(pc, min(args.n_boot, 2000), args.seed)
